@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { createContext, useContext, useState, useEffect, useRef, useCallback } from "react";
 import { decodeJwt } from "jose";
 import Cookies from "js-cookie";
 import {
@@ -185,6 +185,30 @@ const ThemeToggleMenuItem = () => {
     );
 };
 
+// App 밖에 두어야 App이 다시 렌더링될 때(폴링, 테마 전환) 보호된 화면이 통째로 다시 마운트되지 않는다
+const AuthGateContext = createContext({ authChecked: false, auth: false, admin: false });
+
+const ProtectedRoute = ({ children, requireAdmin = false }) => {
+    const { authChecked, auth, admin } = useContext(AuthGateContext);
+    const location = useLocation();
+    if (!authChecked) return null;
+    if (!auth) {
+        return (
+            <Navigate
+                to="/login"
+                state={{ from: location }}
+                replace
+            />
+        );
+    }
+
+    if (requireAdmin && !admin) {
+        return <Navigate to="/" replace />;
+    }
+
+    return children;
+};
+
 function App() {
     const [auth, setAuth] = useState(false);
     const [admin, setAdmin] = useState(false);
@@ -263,9 +287,18 @@ function App() {
             })
             .catch((err) => {
                 console.log("error in auth", err);
-                Cookies.remove("BM");
-                setAuth(false);
-                setAdmin(false);
+                if (err?.response?.status === 401) {
+                    Cookies.remove("BM");
+                    setAuth(false);
+                    setAdmin(false);
+                    setAuthSites([]);
+                    return;
+                }
+                // 타임아웃·5xx 같은 일시 장애에는 토큰을 지우지 않고 토큰 내용으로 화면만 연다
+                // (실제 권한은 서버가 요청마다 다시 검사한다)
+                const identity = decodeJwt(token).sub || {};
+                setAdmin(identity.class === "bmotion");
+                setAuth(true);
                 setAuthSites([]);
             })
             .finally(() => setAuthChecked(true));
@@ -422,25 +455,6 @@ function App() {
         fetchStaticURLs();
     }, [auth, thumbnails, clearStaticCache]);
 
-    const ProtectedRoute = ({ children, requireAdmin = false }) => {
-        if (!authChecked) return null;
-        if (!auth) {
-            return (
-                <Navigate
-                    to="/login"
-                    state={{ from: location }}
-                    replace
-                />
-            );
-        }
-
-        if (requireAdmin && !admin) {
-            return <Navigate to="/" replace />;
-        }
-
-        return children;
-    };
-
     const handleOpenKeyboardHelp = useCallback(() => setShowKeyboardHelp(true), []);
 
     const handleAdminToggle = useCallback(() => {
@@ -468,6 +482,7 @@ function App() {
         navigate(`/site/${encodeURIComponent(siteName)}`);
 
     return (
+        <AuthGateContext.Provider value={{ authChecked, auth, admin }}>
         <KeyboardNavigationProvider>
         <div className="app-shell">
             <GlobalStyle />
@@ -743,6 +758,7 @@ function App() {
             </div>
         </div>
         </KeyboardNavigationProvider>
+        </AuthGateContext.Provider>
     );
 }
 

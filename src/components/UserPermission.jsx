@@ -207,8 +207,9 @@ function ModifySiteForm({ username, user, setReload, allSites }) {
     const [modalContent, setModalContent] = useState({
         added: [],
         removed: [],
+        error: "",
     });
-    const showSuccessModal = () => {
+    const showSuccessModal = (errorMessage = "") => {
         const addedSites = selectedSites.filter(
             (site) => !user.sites.includes(site),
         );
@@ -217,8 +218,9 @@ function ModifySiteForm({ username, user, setReload, allSites }) {
         );
 
         setModalContent({
-            added: addedSites,
-            removed: removedSites,
+            added: errorMessage ? [] : addedSites,
+            removed: errorMessage ? [] : removedSites,
+            error: errorMessage,
         });
 
         setShowModal(true); // 모달 표시
@@ -269,7 +271,7 @@ function ModifySiteForm({ username, user, setReload, allSites }) {
             }, 3000);
         } catch (error) {
             console.error(`Error modifying user's sites:`, error);
-            showSuccessModal("Failed to modify site.");
+            showSuccessModal("저장하지 못했습니다. 잠시 후 다시 시도해 주세요.");
         }
     };
 
@@ -339,9 +341,11 @@ function ModifySiteForm({ username, user, setReload, allSites }) {
                     <div className="admin-modal__content">
                         <div className="modal-title">저장 결과</div>
                         <div className="modal-body">
-                            {addedList || removedList
-                                ? "변경사항이 저장되었습니다."
-                                : "변경사항 없음"}
+                            {modalContent.error
+                                ? modalContent.error
+                                : addedList || removedList
+                                  ? "변경사항이 저장되었습니다."
+                                  : "변경사항 없음"}
                         </div>
                         {addedList && (
                             <div>
