@@ -3,6 +3,7 @@ import Cookies from "js-cookie";
 import { API } from "../API";
 import "../CSS/Control.css";
 import HistoryModal from "./HistoryModal";
+import { SCHEDULE_STATUS_LABELS } from "./scheduleUtils";
 import { useKeyboardNavigation } from "../hooks/useKeyboardNavigation";
 import { useKeyboardContext } from "../context/KeyboardNavigationContext";
 
@@ -17,7 +18,7 @@ function clampScale(v) {
     return Math.min(FONT_SCALE_MAX, Math.max(FONT_SCALE_MIN, Math.round(v * 10) / 10));
 }
 
-function formatTime(dt) {
+export function formatTime(dt) {
     if (!dt) return null;
     const d = new Date(dt);
     const mo = String(d.getMonth() + 1);
@@ -39,7 +40,7 @@ function formatRelative(dt) {
 
 const w = (cond) => cond ? " ctrl-warn-bg" : "";
 
-const COLUMNS = [
+export const COLUMNS = [
     { label: "#",         key: "id",           getValue: (m) => parseInt(m.id, 10) },
     { label: "현장",      key: "site_name",    getValue: (m) => m.site_name ?? "" },
     { label: "촬영", subLabel: "간격", key: "schedule",     getValue: (m) => m.time_start ?? "" },
@@ -71,7 +72,7 @@ function Highlight({ text, query }) {
     );
 }
 
-function formatExpComp(val) {
+export function formatExpComp(val) {
     if (val == null) return "—";
     const n = parseFloat(val);
     if (isNaN(n)) return val;
@@ -87,7 +88,7 @@ function formatExpComp(val) {
     return `${sign}${whole} ${frac}`;
 }
 
-function formatOsVersion(raw) {
+export function formatOsVersion(raw) {
     if (!raw) return "—";
     const s = raw.toLowerCase();
     if (s.includes("trixie"))   return "Tr";
@@ -99,7 +100,7 @@ function formatOsVersion(raw) {
     return raw.trim();
 }
 
-function formatPiModel(raw) {
+export function formatPiModel(raw) {
     if (!raw) return "—";
     const s = raw.trim();
     if (/Zero 2 W/i.test(s))              return "02W";
@@ -117,7 +118,7 @@ function formatPiModel(raw) {
     return s;
 }
 
-function formatModuleVersion(version) {
+export function formatModuleVersion(version) {
     if (!version) return "-";
     const parts = String(version).split(".");
     if (parts.length >= 3) return `${parts[1]}.${parts[2]}`;
@@ -125,14 +126,14 @@ function formatModuleVersion(version) {
     return String(version);
 }
 
-function getModuleUpdateState(type, isLatest) {
+export function getModuleUpdateState(type, isLatest) {
     if (type !== "modern") return "-";
     if (isLatest === true) return "최신";
     if (isLatest === false) return "업데이트 필요";
     return "확인 불가";
 }
 
-function getUpdatePhaseLabel(status) {
+export function getUpdatePhaseLabel(status) {
     if (status === "in_progress") return "업데이트 진행 중";
     if (status === "completed") return "업데이트 완료";
     if (status === "failed") return "업데이트 실패";
@@ -175,7 +176,7 @@ function UsagePie({ value, used, total, warnAt = 70, dangerAt = 90, alertAt = 90
     );
 }
 
-function ScheduleBar({ timeStart, timeEnd, interval }) {
+function ScheduleBar({ timeStart, timeEnd, interval, change }) {
     const fmt = (t) => {
         if (!t || t.length < 4) return null;
         return `${t.slice(0, 2)}:${t.slice(2, 4)}`;
@@ -190,6 +191,11 @@ function ScheduleBar({ timeStart, timeEnd, interval }) {
         <span className="ctrl-col">
             <span className="ctrl-sub">{start && end ? `${start}~${end}` : (start || end || "—")}</span>
             {intervalStr && <span className="ctrl-sub muted">{intervalStr}</span>}
+            {change && change.status !== "applied" && (
+                <span className={`ctrl-sub schedule-badge ${change.status}`} title={change.message ?? ""}>
+                    {SCHEDULE_STATUS_LABELS[change.status] ?? change.status}
+                </span>
+            )}
         </span>
     );
 }
@@ -688,7 +694,8 @@ export default function ControlPage() {
                                         <span className="ctrl-id">{parseInt(m.id, 10)}</span>
                                         <span className="ctrl-name"><Highlight text={m.site_name} query={q} /></span>
                                         <span className="ctrl-cell ctrl-schedule">
-                                            <ScheduleBar timeStart={m.time_start} timeEnd={m.time_end} interval={m.time_interval} />
+                                            <ScheduleBar timeStart={m.time_start} timeEnd={m.time_end} interval={m.time_interval}
+                                                change={m.schedule_change} />
                                         </span>
                                         <span className={`ctrl-cell${w(m.cpu_temp == null || m.cpu_temp >= 55)}`}><CpuTempBadge temp={m.cpu_temp} /></span>
                                         <UsagePie value={m.disk_usage} used={m.disk_used_gb} total={m.disk_total_gb} warnAt={60} dangerAt={75} alertAt={75} />

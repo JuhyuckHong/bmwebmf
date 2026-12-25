@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { createContext, useContext, useState, useEffect, useRef, useCallback } from "react";
 import { decodeJwt } from "jose";
 import Cookies from "js-cookie";
 import {
@@ -12,7 +12,7 @@ import Login from "./components/Login";
 import Logout from "./components/Logout";
 import AllSites from "./components/AllSites";
 import GlobalStyle from './styled-components/GlobalStyle';
-import { API } from "./API";
+import { API, setUnauthorizedHandler } from "./API";
 import "./App.css";
 import "./CSS/Admin.css";
 import SingleSite from "./components/SingleSite";
@@ -23,8 +23,22 @@ import WidthAdjuster from "./components/WidthAdjuster";
 import LogsPage from "./components/LogsPage";
 import ControlPage from "./components/ControlPage";
 import TimelinePage from "./components/TimelinePage";
+import CameraPage from "./components/CameraPage";
+import ChangesPage from "./components/ChangesPage";
+import V2AllSites from "./components/v2/V2AllSites";
+import V2SingleSite from "./components/v2/V2SingleSite";
+import V2Control from "./components/v2/V2Control";
+import V2Timeline from "./components/v2/V2Timeline";
+import V2Cameras from "./components/v2/V2Cameras";
+import V2Logs from "./components/v2/V2Logs";
+import V2Users from "./components/v2/V2Users";
 import { SortingStyle } from "./styled-components/allsites";
 import { KeyboardNavigationProvider } from "./context";
+
+// 로그인 후 첫 화면과 /, 알 수 없는 주소가 여는 화면 (기존 화면은 /all)
+const HOME_PATH = "/v2/all";
+
+const ChangesV2 = ({ admin, setAuth }) => <ChangesPage v2={{ admin, setAuth }} />;
 
 const thumbnailIntervalMs = Number(import.meta.env.REACT_APP_THUMBNAIL_INTERVAL) || 60000;
 const apiBaseUrl = import.meta.env.REACT_APP_API_URL;
@@ -39,7 +53,7 @@ const getInitialTheme = () => {
     return prefersDark ? "dark" : "light";
 };
 
-const HamburgerMenu = ({ admin, isAdminPage, setAuth, onOpenKeyboardHelp, onAdminToggle, onNavigateControl, onNavigateTimeline }) => {
+const HamburgerMenu = ({ admin, isAdminPage, setAuth, onOpenKeyboardHelp, onAdminToggle, onNavigateControl, onNavigateChanges, onNavigateTimeline, onNavigateCameras }) => {
     const [showMenu, setShowMenu] = useState(false);
     const menuRef = useRef(null);
 
@@ -104,10 +118,28 @@ const HamburgerMenu = ({ admin, isAdminPage, setAuth, onOpenKeyboardHelp, onAdmi
                         <button
                             type="button"
                             className="menu-item"
+                            onClick={() => { setShowMenu(false); onNavigateChanges(); }}>
+                            <span className="menu-item-icon">🎛️</span>
+                            <span className="menu-item-label">설정 변경</span>
+                        </button>
+                    )}
+                    {admin && (
+                        <button
+                            type="button"
+                            className="menu-item"
                             onClick={() => { setShowMenu(false); onNavigateTimeline(); }}>
                             <span className="menu-item-icon">📅</span>
                             <span className="menu-item-label">타임라인</span>
                             <span className="menu-item-kbd">t</span>
+                        </button>
+                    )}
+                    {admin && (
+                        <button
+                            type="button"
+                            className="menu-item"
+                            onClick={() => { setShowMenu(false); onNavigateCameras(); }}>
+                            <span className="menu-item-icon">📷</span>
+                            <span className="menu-item-label">카메라 정보</span>
                         </button>
                     )}
                     <Logout
@@ -153,6 +185,30 @@ const ThemeToggleMenuItem = () => {
     );
 };
 
+// App 밖에 두어야 App이 다시 렌더링될 때(폴링, 테마 전환) 보호된 화면이 통째로 다시 마운트되지 않는다
+const AuthGateContext = createContext({ authChecked: false, auth: false, admin: false });
+
+const ProtectedRoute = ({ children, requireAdmin = false }) => {
+    const { authChecked, auth, admin } = useContext(AuthGateContext);
+    const location = useLocation();
+    if (!authChecked) return null;
+    if (!auth) {
+        return (
+            <Navigate
+                to="/login"
+                state={{ from: location }}
+                replace
+            />
+        );
+    }
+
+    if (requireAdmin && !admin) {
+        return <Navigate to="/" replace />;
+    }
+
+    return children;
+};
+
 function App() {
     const [auth, setAuth] = useState(false);
     const [admin, setAdmin] = useState(false);
@@ -172,9 +228,22 @@ function App() {
         location.pathname.startsWith("/setting") ||
         location.pathname.startsWith("/logs") ||
         location.pathname.startsWith("/control") ||
-        location.pathname.startsWith("/timeline");
-    const isAllPage = location.pathname === "/all";
+        location.pathname.startsWith("/modules") ||
+        location.pathname.startsWith("/timeline") ||
+        location.pathname.startsWith("/cameras");
+    const isV2Page = location.pathname.startsWith("/v2");
+    // 전체 현장 썸네일·현황은 기존(/all)과 v2(/v2/all) 화면이 같이 쓴다
+    const isAllPage = location.pathname === "/all" || location.pathname === "/v2/all";
     const goToAllSites = () => navigate("/all");
+
+    // API 401 응답 시 로그아웃 처리
+    useEffect(() => {
+        setUnauthorizedHandler(() => {
+            Cookies.remove("BM");
+            setAuth(false);
+        });
+        return () => setUnauthorizedHandler(null);
+    }, []);
 
     useEffect(() => {
         const token = Cookies.get("BM");
@@ -218,9 +287,18 @@ function App() {
             })
             .catch((err) => {
                 console.log("error in auth", err);
-                Cookies.remove("BM");
-                setAuth(false);
-                setAdmin(false);
+                if (err?.response?.status === 401) {
+                    Cookies.remove("BM");
+                    setAuth(false);
+                    setAdmin(false);
+                    setAuthSites([]);
+                    return;
+                }
+                // 타임아웃·5xx 같은 일시 장애에는 토큰을 지우지 않고 토큰 내용으로 화면만 연다
+                // (실제 권한은 서버가 요청마다 다시 검사한다)
+                const identity = decodeJwt(token).sub || {};
+                setAdmin(identity.class === "bmotion");
+                setAuth(true);
                 setAuthSites([]);
             })
             .finally(() => setAuthChecked(true));
@@ -377,25 +455,6 @@ function App() {
         fetchStaticURLs();
     }, [auth, thumbnails, clearStaticCache]);
 
-    const ProtectedRoute = ({ children, requireAdmin = false }) => {
-        if (!authChecked) return null;
-        if (!auth) {
-            return (
-                <Navigate
-                    to="/login"
-                    state={{ from: location }}
-                    replace
-                />
-            );
-        }
-
-        if (requireAdmin && !admin) {
-            return <Navigate to="/" replace />;
-        }
-
-        return children;
-    };
-
     const handleOpenKeyboardHelp = useCallback(() => setShowKeyboardHelp(true), []);
 
     const handleAdminToggle = useCallback(() => {
@@ -404,14 +463,18 @@ function App() {
     }, [admin, isAdminPage, navigate]);
 
     const handleNavigateControl = useCallback(() => {
-        navigate("/control");
+        navigate("/modules");
     }, [navigate]);
 
     const handleNavigateTimeline = useCallback(() => {
         navigate("/timeline");
     }, [navigate]);
 
-    const handleLoginSuccess = (redirectTo = "/all") => {
+    const handleNavigateCameras = useCallback(() => {
+        navigate("/cameras");
+    }, [navigate]);
+
+    const handleLoginSuccess = (redirectTo = HOME_PATH) => {
         navigate(redirectTo, { replace: true });
     };
 
@@ -419,10 +482,11 @@ function App() {
         navigate(`/site/${encodeURIComponent(siteName)}`);
 
     return (
+        <AuthGateContext.Provider value={{ authChecked, auth, admin }}>
         <KeyboardNavigationProvider>
         <div className="app-shell">
             <GlobalStyle />
-            {auth && (
+            {auth && !isV2Page && (
                 <div className="user">
                     <button
                         type="button"
@@ -454,7 +518,9 @@ function App() {
                         onOpenKeyboardHelp={handleOpenKeyboardHelp}
                         onAdminToggle={handleAdminToggle}
                         onNavigateControl={handleNavigateControl}
+                        onNavigateChanges={() => navigate("/control")}
                         onNavigateTimeline={handleNavigateTimeline}
+                        onNavigateCameras={handleNavigateCameras}
                     />
                     </div>
                 )}
@@ -493,7 +559,7 @@ function App() {
                         path="/login"
                         element={
                             auth ? (
-                                <Navigate to="/all" replace />
+                                <Navigate to={HOME_PATH} replace />
                             ) : (
                                 <div className="landing">
                                     <Login
@@ -501,7 +567,7 @@ function App() {
                                         onLoginSuccess={() =>
                                             handleLoginSuccess(
                                                 location.state?.from
-                                                    ?.pathname || "/all",
+                                                    ?.pathname || HOME_PATH,
                                             )
                                         }
                                         onSwitchToSignup={() =>
@@ -516,7 +582,7 @@ function App() {
                         path="/signup"
                         element={
                             auth ? (
-                                <Navigate to="/all" replace />
+                                <Navigate to={HOME_PATH} replace />
                             ) : (
                                 <div className="landing">
                                     <Signup
@@ -573,7 +639,7 @@ function App() {
                     <Route
                         path="/"
                         element={
-                            <Navigate to={auth ? "/all" : "/login"} replace />
+                            <Navigate to={auth ? HOME_PATH : "/login"} replace />
                         }
                     />
                     <Route
@@ -594,7 +660,7 @@ function App() {
                         }
                     />
                     <Route
-                        path="/control"
+                        path="/modules"
                         element={
                             <ProtectedRoute requireAdmin>
                                 <div className="display">
@@ -614,15 +680,85 @@ function App() {
                         }
                     />
                     <Route
+                        path="/cameras"
+                        element={
+                            <ProtectedRoute requireAdmin>
+                                <div className="display">
+                                    <CameraPage />
+                                </div>
+                            </ProtectedRoute>
+                        }
+                    />
+                    {/* v2: 휴대폰 우선 화면. 안정되면 기본 화면으로 전환한다 */}
+                    <Route path="/v2" element={<Navigate to="/v2/all" replace />} />
+                    <Route
+                        path="/v2/all"
+                        element={
+                            <ProtectedRoute>
+                                <div className="display v2-display">
+                                    <V2AllSites
+                                        admin={admin}
+                                        setAuth={setAuth}
+                                        thumbnails={thumbnails}
+                                        siteInformation={siteInformation}
+                                        staticURLs={staticURLs}
+                                    />
+                                </div>
+                            </ProtectedRoute>
+                        }
+                    />
+                    <Route
+                        path="/v2/site/:siteId"
+                        element={
+                            <ProtectedRoute>
+                                <div className="display v2-display">
+                                    <V2SingleSite authSites={authSites} admin={admin} setAuth={setAuth} />
+                                </div>
+                            </ProtectedRoute>
+                        }
+                    />
+                    {[
+                        ["/v2/modules", V2Control],
+                        ["/v2/control", ChangesV2],
+                        ["/v2/timeline", V2Timeline],
+                        ["/v2/cameras", V2Cameras],
+                        ["/v2/logs", V2Logs],
+                        ["/v2/users", V2Users],
+                    ].map(([path, Page]) => (
+                        <Route
+                            key={path}
+                            path={path}
+                            element={
+                                <ProtectedRoute requireAdmin>
+                                    <div className="display v2-display">
+                                        <Page admin={admin} setAuth={setAuth} />
+                                    </div>
+                                </ProtectedRoute>
+                            }
+                        />
+                    ))}
+                    <Route path="/changes" element={<Navigate to="/control" replace />} />
+                    <Route
+                        path="/control"
+                        element={
+                            <ProtectedRoute requireAdmin>
+                                <div className="display">
+                                    <ChangesPage />
+                                </div>
+                            </ProtectedRoute>
+                        }
+                    />
+                    <Route
                         path="*"
                         element={
-                            <Navigate to={auth ? "/all" : "/login"} replace />
+                            <Navigate to={auth ? HOME_PATH : "/login"} replace />
                         }
                     />
                 </Routes>
             </div>
         </div>
         </KeyboardNavigationProvider>
+        </AuthGateContext.Provider>
     );
 }
 
